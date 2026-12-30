@@ -6,11 +6,12 @@ using System.Linq;
 using BattleheartMods;
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
 
 /// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn.</summary>
-[BepInPlugin(Guid, "BHL Armor Colors", "0.1.1")]
+[BepInPlugin(Guid, "BHL Armor Colors", "1.0.0")]
 [BepInDependency(Library.Guid, "0.2.1")]
 public class ColorPlugin : BaseUnityPlugin
 {
@@ -51,8 +52,10 @@ public class ColorPlugin : BaseUnityPlugin
     private UnityEngine.Object menu;
     private float nextLook;
 
+    private static ManualLogSource log;
     private void Awake()
     {
+        log = Logger;
         arrows = Config.Bind("Armor", "Arrows in the inventory", true, "Shows the two arrows beside your character. Without them your colors stay as they are.");
         own = Config.Bind("Armor", "Own color", "#7FBF3F", "One more color to choose from, as on websites: # and six digits.");
         own.SettingChanged += (sender, e) => Repaint();
@@ -153,6 +156,7 @@ public class ColorPlugin : BaseUnityPlugin
 
         chosen = (chosen + step) % All.Length;
         Repaint();
+        log.LogInfo("Armor color: " + All[chosen].Name);
         brain.Method("PlaySound", brain.Field("menuSound").GetValue<AudioClip>(), 1f, 1f).GetValue();
         brain.Method("printText", "Armor color: " + All[chosen].Name).GetValue();
         __result = new object[0].GetEnumerator();
