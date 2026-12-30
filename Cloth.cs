@@ -215,6 +215,8 @@ public class Cloth
             for (var k = piece.Begin; k < piece.Begin + piece.Count; k++) shades[order[k]] = Light(pixels[order[k]]);
         }
 
+        Specks(pixels, width, ground, shades);
+
         var values = new int[256];
         var chosen = 0;
         foreach (var shade in shades)
@@ -242,6 +244,43 @@ public class Cloth
         }
         for (var i = 0; i < shades.Length; i++) if (shades[i] != 0) shades[i] = place[shades[i]];
         return shades;
+    }
+
+    // Where the hue of a fold crosses the border between two families, thin lines of the old colour stay behind.
+    // A few pixels that run into the dyed cloth around them without an edge belong to it. A stud or a seam has an edge.
+    private static void Specks(Color32[] pixels, int width, Color32 ground, byte[] shades)
+    {
+        var seen = new bool[pixels.Length];
+        var speck = new List<int>();
+        for (var start = 0; start < pixels.Length; start++)
+        {
+            if (seen[start] || shades[start] != 0 || Near(pixels[start], ground, 4)) continue;
+            seen[start] = true;
+            speck.Clear();
+            speck.Add(start);
+            int border = 0, dyed = 0;
+            for (var k = 0; k < speck.Count; k++)
+            {
+                var from = speck[k];
+                for (var side = 0; side < 4; side++)
+                {
+                    var i = side == 0 ? from - 1 : side == 1 ? from + 1 : side == 2 ? from - width : from + width;
+                    if (i < 0 || i >= pixels.Length || side < 2 && i / width != from / width || Near(pixels[i], ground, 4)) continue;
+                    if (shades[i] != 0)
+                    {
+                        border++;
+                        if (Near(pixels[i], pixels[from], Smooth)) dyed++;
+                    }
+                    else if (!seen[i] && Near(pixels[i], pixels[from], Smooth))
+                    {
+                        seen[i] = true;
+                        speck.Add(i);
+                    }
+                }
+            }
+            if (speck.Count > pixels.Length / 20000 || dyed * 4 <= border * 3) continue;
+            foreach (var i in speck) shades[i] = Light(pixels[i]);
+        }
     }
 
     // Red cloth (0), leather (1) and yellow cloth (2) are close in hue, but never the same piece of clothing.
