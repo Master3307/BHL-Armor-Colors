@@ -1,0 +1,23 @@
+{
+  "name": "Armor Colors",
+  "description": "Dye the armor you wear. Two arrows beside your character in the inventory change the color.",
+  "author": "MrKoby07",
+  "homepage": "https://github.com/Master3307/BHL-Armor-Colors",
+  "license": "MIT",
+  "updates": "https://github.com/Master3307/BHL-Armor-Colors",
+  "needs": [
+    {
+      "guid": "de.mrkoby07.bhl.library",
+      "name": "Library",
+      "link": "https://github.com/Master3307/BHL-Library"
+    }
+  ],
+  "worksWith": [
+    {
+      "guid": "de.mrkoby07.bhl.outfits",
+      "name": "NPC Outfits",
+      "link": "https://github.com/Master3307/BHL-NPC-Outfits",
+      "about": "More clothes to color."
+    }
+  ]
+}
