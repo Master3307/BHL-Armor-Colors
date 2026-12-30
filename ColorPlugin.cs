@@ -10,8 +10,8 @@ using HarmonyLib;
 using UnityEngine;
 
 /// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn.</summary>
-[BepInPlugin(Guid, "BHL Armor Colors", "0.1.0")]
-[BepInDependency(Library.Guid)]
+[BepInPlugin(Guid, "BHL Armor Colors", "0.1.1")]
+[BepInDependency(Library.Guid, "0.2.1")]
 public class ColorPlugin : BaseUnityPlugin
 {
     private const string Guid = "de.mrkoby07.bhl.armorcolors";
@@ -190,8 +190,10 @@ public class ColorPlugin : BaseUnityPlugin
         var brain = Traverse.Create(menu);
         if (!Shown(brain)) return;
         var places = Places(brain);
+        GUI.color = Panel.Light(menu);
         Arrow.Draw(places[0], "<");
         Arrow.Draw(places[1], ">");
+        GUI.color = Color.white;
     }
 
     /// <summary>Borrows the drawing of the windows.</summary>
