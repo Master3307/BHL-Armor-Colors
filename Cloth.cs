@@ -11,14 +11,14 @@ public class Cloth
 {
     private const float Grey = .28f; // less colourful than this counts as grey
     private const float Dark = .1f; // too dark to tell its colour
+    private const int Yellow = 6; // where leather ends and yellow cloth begins, in steps of six degrees
     private const int Smooth = 9; // neighbours that differ by no more than this are the same piece
     private const float Clear = 30; // with this much between its strongest and weakest part, a colour is beyond doubt
     private const int Edge = 2; // how many votes a sure neighbour has
-    private const int Yellow = 6; // where leather ends and yellow cloth begins, in steps of six degrees
 
     private class Piece
     {
-        public int Begin, Count, Own, Votes, Voters; // "Own" are the votes without the neighbours
+        public int Begin, Count, Votes, Voters, Border, Sure, Right; // "Right" of its "Sure" neighbours have the colour
         public Color32 Colour; // on average
     }
 
@@ -42,8 +42,9 @@ public class Cloth
         RenderTexture.ReleaseTemporary(buffer);
 
         original = painted.GetPixels32();
+        // The brown of the Bandit Clothes has the hue of skin.
         // The two cowls have a hood and a robe of different colours. With only one of them dyed, it looks like a mistake.
-        shades = Shades(original, source.width, source.name.StartsWith("casterhood"));
+        shades = Shades(original, source.width, source.name.StartsWith("casterhood"), source.name == "thief3" ? .5f : 0);
     }
 
     /// <summary>The picture in new colours, four from dark to light. Always the same texture, so changing it is quick.</summary>
@@ -85,7 +86,8 @@ public class Cloth
 
     /// <summary>For each pixel how light it is within the main colour, 1 to 255, or 0 if it belongs to something else.</summary>
     /// <param name="both">Whether the second largest colour is dyed too.</param>
-    public static byte[] Shades(Color32[] pixels, int width, bool both = false)
+    /// <param name="skin">How light hands and arms are at least. What is darker can be brown cloth of the same hue.</param>
+    public static byte[] Shades(Color32[] pixels, int width, bool both = false, float skin = 0)
     {
         // First pass: how much of each hue there is, in steps of six degrees, and how much grey.
         var amount = new float[60];
@@ -94,7 +96,7 @@ public class Cloth
         for (var i = 0; i < pixels.Length; i++)
         {
             float hue, saturation, value;
-            if (!Look(pixels[i], out hue, out saturation, out value)) continue;
+            if (!Look(pixels[i], skin, out hue, out saturation, out value)) continue;
             if (saturation <= Grey) { greys++; continue; }
             var bin = (int)(hue / 6) % 60;
             count[bin]++;
@@ -122,7 +124,7 @@ public class Cloth
         for (var i = 0; i < pixels.Length; i++)
         {
             float hue, saturation, value;
-            if (!Look(pixels[i], out hue, out saturation, out value))
+            if (!Look(pixels[i], skin, out hue, out saturation, out value))
             {
                 sure[i] = value > Dark && saturation > Grey * .8f; // skin, but not plain grey, which can be a shadow on silver
                 continue;
@@ -166,23 +168,23 @@ public class Cloth
                 red += pixel.r;
                 green += pixel.g;
                 blue += pixel.b;
-                if (fits[from]) piece.Own++;
+                if (fits[from]) piece.Votes++;
                 if (Light(pixel) > Dark * 255) piece.Voters++; // the colour of deep shadow says nothing
                 for (var side = 0; side < 4; side++)
                 {
                     var i = side == 0 ? from - 1 : side == 1 ? from + 1 : side == 2 ? from - width : from + width;
                     if (i < 0 || i >= pixels.Length || side < 2 && i / width != from / width) continue;
+                    if (!Near(pixels[i], pixel, Smooth) || sure[i]) piece.Border++;
                     if (sure[i] && !Near(pixels[i], ground, 4))
                     {
-                        piece.Voters += Edge;
-                        if (fits[i]) piece.Votes += Edge;
+                        piece.Sure++;
+                        if (fits[i]) piece.Right++;
                     }
                     if (seen[i] || sure[i] || !Near(pixels[i], pixel, Smooth) || Near(pixels[i], ground, 4)) continue;
                     seen[i] = true;
                     order[end++] = i;
                 }
             }
-            piece.Votes += piece.Own;
             piece.Count = end - piece.Begin;
             piece.Colour = new Color32((byte)(red / piece.Count), (byte)(green / piece.Count), (byte)(blue / piece.Count), 255);
             pieces.Add(piece);
@@ -191,17 +193,23 @@ public class Cloth
         var large = pieces.FindAll(p => p.Count > pixels.Length / 5000);
         foreach (var piece in pieces)
         {
-            int votes = piece.Votes, voters = piece.Voters;
+            int votes = piece.Votes + Edge * piece.Right, voters = piece.Voters + Edge * piece.Sure;
+            if (piece.Sure * 4 > piece.Border * 3)
+            {
+                // A light or dark spot in the middle of a piece
+                votes = piece.Right;
+                voters = piece.Sure;
+            }
             if (piece.Count > pixels.Length / 5000 && votes * 4 > voters && votes * 4 < voters * 3)
             {
                 foreach (var other in large)
                 {
                     if (other == piece || !Near(other.Colour, piece.Colour, 6)) continue;
-                    votes += other.Votes;
-                    voters += other.Voters;
+                    votes += other.Votes + Edge * other.Right;
+                    voters += other.Voters + Edge * other.Sure;
                 }
             }
-            if (votes * 2 <= voters || piece.Count > pixels.Length / 5000 && piece.Own * 20 < piece.Count) continue;
+            if (votes * 2 <= voters || piece.Count > pixels.Length / 5000 && piece.Votes * 20 < piece.Count) continue;
             for (var k = piece.Begin; k < piece.Begin + piece.Count; k++) shades[order[k]] = Light(pixels[order[k]]);
         }
 
@@ -307,7 +315,7 @@ public class Cloth
     }
 
     // False for what never changes colour: black lines, skin and the flat grey between the parts of a picture.
-    private static bool Look(Color32 p, out float hue, out float saturation, out float value)
+    private static bool Look(Color32 p, float skin, out float hue, out float saturation, out float value)
     {
         float max = Math.Max(p.r, Math.Max(p.g, p.b)), range = max - Math.Min(p.r, Math.Min(p.g, p.b));
         value = max / 255;
@@ -315,7 +323,7 @@ public class Cloth
         hue = range <= 0 ? 0 : max == p.r ? 60 * (p.g - p.b) / range : max == p.g ? 120 + 60 * (p.b - p.r) / range : 240 + 60 * (p.r - p.g) / range;
         if (hue < 0) hue += 360;
         if (value <= Dark || range <= 3 && Math.Abs(max - 128) <= 4) return false;
-        if (hue > 31 && hue < 36 && saturation > .6f && saturation < .82f) return false; // hands and arms, in light and shadow
+        if (hue > 31 && hue < 36 && saturation > .6f && saturation < .82f && value >= skin) return false; // hands and arms, in light and shadow
         return !(hue > 12 && hue < 36 && value > .7f && saturation > .25f && saturation < .62f);
     }
 }
