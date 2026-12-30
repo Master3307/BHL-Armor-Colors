@@ -1,5 +1,6 @@
 using BattleheartMods;
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -9,6 +10,15 @@ using UnityEngine;
 public class Cloth
 {
     private const float Grey = .28f; // less colourful than this counts as grey
+    private const float Dark = .1f; // too dark to tell its colour
+    private const int Smooth = 9; // neighbours that differ by no more than this are the same piece
+    private const int Yellow = 6; // where leather ends and yellow cloth begins, in steps of six degrees
+
+    private class Piece
+    {
+        public int Begin, Count, Votes, Voters;
+        public Color32 Colour; // on average
+    }
 
     private readonly Color32[] original;
     private readonly byte[] shades;
@@ -30,7 +40,8 @@ public class Cloth
         RenderTexture.ReleaseTemporary(buffer);
 
         original = painted.GetPixels32();
-        shades = Shades(original);
+        // The two cowls have a hood and a robe of different colours. With only one of them dyed, it looks like a mistake.
+        shades = Shades(original, source.width, source.name.StartsWith("casterhood"));
     }
 
     /// <summary>The picture in new colours, four from dark to light. Always the same texture, so changing it is quick.</summary>
@@ -71,7 +82,8 @@ public class Cloth
     }
 
     /// <summary>For each pixel how light it is within the main colour, 1 to 255, or 0 if it belongs to something else.</summary>
-    public static byte[] Shades(Color32[] pixels)
+    /// <param name="both">Whether the second largest colour is dyed too.</param>
+    public static byte[] Shades(Color32[] pixels, int width, bool both = false)
     {
         // First pass: how much of each hue there is, in steps of six degrees, and how much grey.
         var amount = new float[60];
@@ -84,43 +96,105 @@ public class Cloth
             if (saturation <= Grey) { greys++; continue; }
             var bin = (int)(hue / 6) % 60;
             count[bin]++;
-            // Leather is nearly always boots and belts, so it only wins if there is little else.
-            amount[bin] += saturation * value * (Family(bin) == 1 ? .3f : 1);
+            amount[bin] += saturation * value;
         }
+        // Red cloth and leather meet somewhere between 12 and 24 degrees: where this picture has the fewest pixels.
+        // A fixed place would cut through the cloth of some armour, and only half of it would get the new colour.
+        var leather = 2;
+        for (var i = 3; i <= 4; i++) if (count[i - 1] + count[i] < count[leather - 1] + count[leather]) leather = i;
+        // Leather is nearly always boots and belts, so it only wins if there is little else.
+        for (var i = leather; i < Yellow; i++) amount[i] *= .3f;
 
-        int best = 0, coloured = 0;
-        float most = -1;
-        for (var i = 0; i < 60; i++)
-        {
-            float sum = 0;
-            var near = 0;
-            for (var j = 0; j < 60; j++)
-            {
-                if (!Together(i, j)) continue;
-                sum += amount[j];
-                near += count[j];
-            }
-            if (sum <= most) continue;
-            most = sum;
-            best = i;
-            coloured = near;
-        }
+        int coloured, none;
+        var best = Largest(amount, count, leather, -1, out coloured);
+        // Leather doesn't count as the second cloth.
+        for (var i = leather; both && i < Yellow; i++) amount[i] = 0;
+        var second = both ? Largest(amount, count, leather, best, out none) : best;
         var grey = coloured < .35f * greys;
 
-        // Second pass: pick those pixels and spread them from the darkest to the lightest.
-        var shades = new byte[pixels.Length];
-        var values = new int[256];
-        var chosen = 0;
+        // Second pass: which pixels have that colour.
+        var fits = new bool[pixels.Length];
         for (var i = 0; i < pixels.Length; i++)
         {
             float hue, saturation, value;
             if (!Look(pixels[i], out hue, out saturation, out value)) continue;
-if (grey ? saturation > Grey : saturation <= Grey || !Together(best, (int)(hue / 6) % 60)) continue;
-            shades[i] = (byte)(value * 255);
-            values[shades[i]]++;
+            fits[i] = grey ? saturation <= Grey : saturation > Grey && (Together(best, (int)(hue / 6) % 60, leather) || Together(second, (int)(hue / 6) % 60, leather));
+        }
+
+        // Third pass: a piece of clothing is dyed as a whole if most of it has that colour, or else not at all. Pixel by
+        // pixel, light and shadow would cross the border again and again, which looks like stains.
+        var ground = Ground(pixels);
+        var shades = new byte[pixels.Length];
+        var seen = new bool[pixels.Length];
+        var order = new int[pixels.Length]; // the pixels, piece after piece
+        var end = 0;
+        var pieces = new List<Piece>();
+        for (var start = 0; start < pixels.Length; start++)
+        {
+            if (seen[start]) continue;
+            seen[start] = true;
+            if (Near(pixels[start], ground, 4))
+            {
+                // Between the pieces. Sometimes it has the colour of the cloth, for the parts nobody drew folds on.
+                if (fits[start]) shades[start] = Light(pixels[start]);
+                continue;
+            }
+            var piece = new Piece { Begin = end };
+            int red = 0, green = 0, blue = 0;
+            order[end++] = start;
+            for (var k = piece.Begin; k < end; k++)
+            {
+                var from = order[k];
+                var pixel = pixels[from];
+                red += pixel.r;
+                green += pixel.g;
+                blue += pixel.b;
+                if (fits[from]) piece.Votes++;
+                if (Light(pixel) > Dark * 255) piece.Voters++; // the colour of deep shadow says nothing
+                for (var side = 0; side < 4; side++)
+                {
+                    var i = side == 0 ? from - 1 : side == 1 ? from + 1 : side == 2 ? from - width : from + width;
+                    if (i < 0 || i >= pixels.Length || side < 2 && i / width != from / width || seen[i] || !Near(pixels[i], pixel, Smooth) || Near(pixels[i], ground, 4)) continue;
+                    seen[i] = true;
+                    order[end++] = i;
+                }
+            }
+            piece.Count = end - piece.Begin;
+            piece.Colour = new Color32((byte)(red / piece.Count), (byte)(green / piece.Count), (byte)(blue / piece.Count), 255);
+            pieces.Add(piece);
+        }
+        // Pieces that look the same decide together, or the left half of a coat could be dyed and the right one not.
+        var large = pieces.FindAll(p => p.Count > pixels.Length / 5000);
+        foreach (var piece in pieces)
+        {
+            int votes = piece.Votes, voters = piece.Voters;
+            if (piece.Count > pixels.Length / 5000)
+            {
+                foreach (var other in large)
+                {
+                    if (other == piece || !Near(other.Colour, piece.Colour, 6)) continue;
+                    votes += other.Votes;
+                    voters += other.Voters;
+                }
+            }
+            if (votes * 2 <= voters || piece.Votes * 20 < piece.Count) continue;
+            for (var k = piece.Begin; k < piece.Begin + piece.Count; k++) shades[order[k]] = Light(pixels[order[k]]);
+        }
+
+        var values = new int[256];
+        var chosen = 0;
+        foreach (var shade in shades)
+        {
+            if (shade == 0) continue;
+            values[shade]++;
             chosen++;
         }
         if (chosen == 0) return shades;
+        // Some pictures are filled with one plain colour around the cloth. If all of that counted, light and shadow would
+        // sit right beside it, and the folds would turn into hard spots.
+        var limit = Math.Max(1, chosen / 25);
+        chosen = 0;
+        for (var i = 0; i < 256; i++) chosen += values[i] = Math.Min(values[i], limit);
 
         // Where the four shades sit: near the darkest, a third, two thirds, near the lightest.
         var stops = new[] { At(values, chosen * .04f), At(values, chosen * .35f), At(values, chosen * .7f), At(values, chosen * .97f) };
@@ -136,16 +210,69 @@ if (grey ? saturation > Grey : saturation <= Grey || !Together(best, (int)(hue /
         return shades;
     }
 
-    // Leather (1) and yellow cloth (2) are close in hue, but never the same piece of clothing.
-    private static int Family(int bin)
+    // Red cloth (0), leather (1) and yellow cloth (2) are close in hue, but never the same piece of clothing.
+    private static int Family(int bin, int leather)
     {
-        return bin >= 2 && bin < 6 ? 1 : bin >= 6 && bin < 10 ? 2 : 0;
+        return bin >= leather && bin < Yellow ? 1 : bin >= Yellow && bin < 10 ? 2 : 0;
     }
 
-    private static bool Together(int a, int b)
+    private static bool Together(int a, int b, int leather)
     {
         var apart = Math.Abs(a - b);
-        return Family(a) == Family(b) && Math.Min(apart, 60 - apart) <= 4;
+        return Family(a, leather) == Family(b, leather) && Math.Min(apart, 60 - apart) <= 4;
+    }
+
+    // The hue with the most cloth around it. "not" is one that is taken already, or -1.
+    private static int Largest(float[] amount, int[] count, int leather, int not, out int pixels)
+    {
+        var best = 0;
+        float most = -1;
+        pixels = 0;
+        for (var i = 0; i < 60; i++)
+        {
+            if (not >= 0 && Together(i, not, leather)) continue;
+            float sum = 0;
+            var near = 0;
+            for (var j = 0; j < 60; j++)
+            {
+                if (!Together(i, j, leather) || not >= 0 && Together(j, not, leather)) continue;
+                sum += amount[j];
+                near += count[j];
+            }
+            if (sum <= most) continue;
+            most = sum;
+            best = i;
+            pixels = near;
+        }
+        return best;
+    }
+
+    private static bool Near(Color32 a, Color32 b, int most)
+    {
+        return Math.Abs(a.r - b.r) <= most && Math.Abs(a.g - b.g) <= most && Math.Abs(a.b - b.b) <= most;
+    }
+
+    private static byte Light(Color32 p)
+    {
+        return Math.Max((byte)1, Math.Max(p.r, Math.Max(p.g, p.b)));
+    }
+
+    // The plain colour between the pieces of a picture, which is the most common one.
+    private static Color32 Ground(Color32[] pixels)
+    {
+        var count = new Dictionary<int, int>();
+        int most = 0, best = 0;
+        for (var i = 0; i < pixels.Length; i += 7)
+        {
+            var key = pixels[i].r << 16 | pixels[i].g << 8 | pixels[i].b;
+            int seen;
+            count.TryGetValue(key, out seen);
+            count[key] = ++seen;
+            if (seen <= most) continue;
+            most = seen;
+            best = key;
+        }
+        return new Color32((byte)(best >> 16), (byte)(best >> 8), (byte)best, 255);
     }
 
     private static int At(int[] values, float wanted)
@@ -163,8 +290,8 @@ if (grey ? saturation > Grey : saturation <= Grey || !Together(best, (int)(hue /
         saturation = max > 0 ? range / max : 0;
         hue = range <= 0 ? 0 : max == p.r ? 60 * (p.g - p.b) / range : max == p.g ? 120 + 60 * (p.b - p.r) / range : 240 + 60 * (p.r - p.g) / range;
         if (hue < 0) hue += 360;
-        if (value <= .1f || range <= 3 && Math.Abs(max - 128) <= 4) return false;
-        if (hue > 31 && hue < 36 && saturation > .6f && saturation < .74f) return false; // hands and arms, in light and shadow
+        if (value <= Dark || range <= 3 && Math.Abs(max - 128) <= 4) return false;
+        if (hue > 31 && hue < 36 && saturation > .6f && saturation < .82f) return false; // hands and arms, in light and shadow
         return !(hue > 12 && hue < 36 && value > .7f && saturation > .25f && saturation < .62f);
     }
 }
