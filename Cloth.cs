@@ -43,8 +43,9 @@ public class Cloth
 
         original = painted.GetPixels32();
         // The brown of the Bandit Clothes has the hue of skin.
+        // The smith's shirt is a warm grey and gets the colour. The apron over it is a plain one and stays as it is.
         // The two cowls have a hood and a robe of different colours. With only one of them dyed, it looks like a mistake.
-        shades = Shades(original, source.width, source.name.StartsWith("casterhood"), source.name == "thief3" ? .5f : 0);
+        shades = Shades(original, source.width, source.name.StartsWith("casterhood"), source.name == "thief3" ? .5f : 0, source.name == "merchant" ? .12f : 0);
     }
 
     /// <summary>The picture in new colours, four from dark to light. Always the same texture, so changing it is quick.</summary>
@@ -87,7 +88,8 @@ public class Cloth
     /// <summary>For each pixel how light it is within the main colour, 1 to 255, or 0 if it belongs to something else.</summary>
     /// <param name="both">Whether the second largest colour is dyed too.</param>
     /// <param name="skin">How light hands and arms are at least. What is darker can be brown cloth of the same hue.</param>
-    public static byte[] Shades(Color32[] pixels, int width, bool both = false, float skin = 0)
+    /// <param name="warm">How colourful grey cloth is at least. What has less colour keeps its own.</param>
+    public static byte[] Shades(Color32[] pixels, int width, bool both = false, float skin = 0, float warm = 0)
     {
         // First pass: how much of each hue there is, in steps of six degrees, and how much grey.
         var amount = new float[60];
@@ -130,7 +132,7 @@ public class Cloth
                 continue;
             }
             var bin = (int)(hue / 6) % 60;
-            fits[i] = grey ? saturation <= Grey : saturation > (value > .35f ? Grey * .4f : Grey) && right[bin]; // where light falls on it, cloth is paler
+            fits[i] = grey ? saturation <= Grey && saturation >= warm : saturation > (value > .35f ? Grey * .4f : Grey) && right[bin]; // where light falls on it, cloth is paler
             // Right at the border between two hues nothing is sure either.
             sure[i] = saturation > Grey && saturation * value * 255 >= Clear && right[bin] == right[(bin + 1) % 60] && right[bin] == right[(bin + 59) % 60];
         }
