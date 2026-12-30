@@ -12,11 +12,13 @@ public class Cloth
     private const float Grey = .28f; // less colourful than this counts as grey
     private const float Dark = .1f; // too dark to tell its colour
     private const int Smooth = 9; // neighbours that differ by no more than this are the same piece
+    private const float Clear = 30; // with this much between its strongest and weakest part, a colour is beyond doubt
+    private const int Edge = 2; // how many votes a sure neighbour has
     private const int Yellow = 6; // where leather ends and yellow cloth begins, in steps of six degrees
 
     private class Piece
     {
-        public int Begin, Count, Votes, Voters;
+        public int Begin, Count, Own, Votes, Voters; // "Own" are the votes without the neighbours
         public Color32 Colour; // on average
     }
 
@@ -112,17 +114,27 @@ public class Cloth
         var second = both ? Largest(amount, count, leather, best, out none) : best;
         var grey = coloured < .35f * greys;
 
-        // Second pass: which pixels have that colour.
+        // Second pass: which pixels have that colour, and which ones are clear enough to be sure about it.
+        var right = new bool[60];
+        for (var i = 0; i < 60; i++) right[i] = !grey && (Together(best, i, leather) || Together(second, i, leather));
         var fits = new bool[pixels.Length];
+        var sure = new bool[pixels.Length];
         for (var i = 0; i < pixels.Length; i++)
         {
             float hue, saturation, value;
-            if (!Look(pixels[i], out hue, out saturation, out value)) continue;
-            fits[i] = grey ? saturation <= Grey : saturation > Grey && (Together(best, (int)(hue / 6) % 60, leather) || Together(second, (int)(hue / 6) % 60, leather));
+            if (!Look(pixels[i], out hue, out saturation, out value))
+            {
+                sure[i] = value > Dark && saturation > Grey * .8f; // skin, but not plain grey, which can be a shadow on silver
+                continue;
+            }
+            var bin = (int)(hue / 6) % 60;
+            fits[i] = grey ? saturation <= Grey : saturation > (value > .35f ? Grey * .4f : Grey) && right[bin]; // where light falls on it, cloth is paler
+            // Right at the border between two hues nothing is sure either.
+            sure[i] = saturation > Grey && saturation * value * 255 >= Clear && right[bin] == right[(bin + 1) % 60] && right[bin] == right[(bin + 59) % 60];
         }
 
-        // Third pass: a piece of clothing is dyed as a whole if most of it has that colour, or else not at all. Pixel by
-        // pixel, light and shadow would cross the border again and again, which looks like stains.
+        // Third pass: folds and shadows are too pale or too dark to be sure. Each such patch is dyed as a whole or not at all,
+        // whatever most of it and its surroundings say. Pixel by pixel, it would look like stains.
         var ground = Ground(pixels);
         var shades = new byte[pixels.Length];
         var seen = new bool[pixels.Length];
@@ -133,6 +145,11 @@ public class Cloth
         {
             if (seen[start]) continue;
             seen[start] = true;
+            if (sure[start])
+            {
+                if (fits[start]) shades[start] = Light(pixels[start]);
+                continue;
+            }
             if (Near(pixels[start], ground, 4))
             {
                 // Between the pieces. Sometimes it has the colour of the cloth, for the parts nobody drew folds on.
@@ -149,26 +166,33 @@ public class Cloth
                 red += pixel.r;
                 green += pixel.g;
                 blue += pixel.b;
-                if (fits[from]) piece.Votes++;
+                if (fits[from]) piece.Own++;
                 if (Light(pixel) > Dark * 255) piece.Voters++; // the colour of deep shadow says nothing
                 for (var side = 0; side < 4; side++)
                 {
                     var i = side == 0 ? from - 1 : side == 1 ? from + 1 : side == 2 ? from - width : from + width;
-                    if (i < 0 || i >= pixels.Length || side < 2 && i / width != from / width || seen[i] || !Near(pixels[i], pixel, Smooth) || Near(pixels[i], ground, 4)) continue;
+                    if (i < 0 || i >= pixels.Length || side < 2 && i / width != from / width) continue;
+                    if (sure[i] && !Near(pixels[i], ground, 4))
+                    {
+                        piece.Voters += Edge;
+                        if (fits[i]) piece.Votes += Edge;
+                    }
+                    if (seen[i] || sure[i] || !Near(pixels[i], pixel, Smooth) || Near(pixels[i], ground, 4)) continue;
                     seen[i] = true;
                     order[end++] = i;
                 }
             }
+            piece.Votes += piece.Own;
             piece.Count = end - piece.Begin;
             piece.Colour = new Color32((byte)(red / piece.Count), (byte)(green / piece.Count), (byte)(blue / piece.Count), 255);
             pieces.Add(piece);
         }
-        // Pieces that look the same decide together, or the left half of a coat could be dyed and the right one not.
+        // In doubt, pieces that look the same decide together, or the left half of a coat could be dyed and the right one not.
         var large = pieces.FindAll(p => p.Count > pixels.Length / 5000);
         foreach (var piece in pieces)
         {
             int votes = piece.Votes, voters = piece.Voters;
-            if (piece.Count > pixels.Length / 5000)
+            if (piece.Count > pixels.Length / 5000 && votes * 4 > voters && votes * 4 < voters * 3)
             {
                 foreach (var other in large)
                 {
@@ -177,7 +201,7 @@ public class Cloth
                     voters += other.Voters;
                 }
             }
-            if (votes * 2 <= voters || piece.Votes * 20 < piece.Count) continue;
+            if (votes * 2 <= voters || piece.Count > pixels.Length / 5000 && piece.Own * 20 < piece.Count) continue;
             for (var k = piece.Begin; k < piece.Begin + piece.Count; k++) shades[order[k]] = Light(pixels[order[k]]);
         }
 

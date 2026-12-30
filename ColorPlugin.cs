@@ -11,7 +11,7 @@ using HarmonyLib;
 using UnityEngine;
 
 /// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn.</summary>
-[BepInPlugin(Guid, "BHL Armor Colors", "1.0.1")]
+[BepInPlugin(Guid, "BHL Armor Colors", "1.0.2")]
 [BepInDependency(Library.Guid, "0.2.1")]
 public class ColorPlugin : BaseUnityPlugin
 {
