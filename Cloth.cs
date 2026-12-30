@@ -33,7 +33,8 @@ public class Cloth
         var previous = RenderTexture.active;
         Graphics.Blit(source, buffer);
         RenderTexture.active = buffer;
-        painted = new Texture2D(source.width, source.height, TextureFormat.RGBA32, true)
+        // Smaller copies only if the original has them. The game's pictures don't, and with them ours look blurry next to it.
+        painted = new Texture2D(source.width, source.height, TextureFormat.RGBA32, ((Texture2D)source).mipmapCount > 1)
         {
             filterMode = source.filterMode, wrapMode = source.wrapMode, anisoLevel = source.anisoLevel, hideFlags = HideFlags.DontUnloadUnusedAsset
         };
