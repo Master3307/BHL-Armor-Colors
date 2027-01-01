@@ -10,8 +10,8 @@ using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
 
-/// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn.</summary>
-[BepInPlugin(Guid, "BHL Armor Colors", "1.0.6")]
+/// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn, and a cross takes it off again.</summary>
+[BepInPlugin(Guid, "BHL Armor Colors", "1.1.0")]
 [BepInDependency(Library.Guid, "0.2.1")]
 public class ColorPlugin : BaseUnityPlugin
 {
@@ -151,7 +151,8 @@ public class ColorPlugin : BaseUnityPlugin
         if (!Input.GetMouseButtonDown(0) || !Shown(brain)) return true;
         var mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
         var places = Places(brain);
-        var step = places[0].Contains(mouse) ? All.Length - 1 : places[1].Contains(mouse) ? 1 : 0;
+        var step = places[0].Contains(mouse) ? All.Length - 1 : places[1].Contains(mouse) ? 1
+            : chosen != 0 && places[2].Contains(mouse) ? All.Length - chosen : 0;
         if (step == 0) return true;
 
         chosen = (chosen + step) % All.Length;
@@ -170,14 +171,15 @@ public class ColorPlugin : BaseUnityPlugin
             && brain.Field("activeMerchant").GetValue<int>() == -1 && brain.Field("controlMode").GetValue().ToString() == "Equip";
     }
 
-    // Left and right of the hero's legs, in pixels from the top left.
+    // Left and right of the hero's legs, and above the left one the way back to the armour's own colour. In pixels from the top left.
     private static Rect[] Places(Traverse brain)
     {
         var box = GameObject.Find("PlayerPreviewHitbox").GetComponent<Collider>().bounds;
         var camera = brain.Field("equipMenuCamera").GetValue<Camera>();
         Vector3 from = camera.WorldToScreenPoint(box.min), to = camera.WorldToScreenPoint(box.max);
         float size = Screen.height * .062f, middle = (from.x + to.x) / 2, y = Screen.height * .455f;
-        return new[] { new Rect(middle - Screen.height * .222f, y, size, size), new Rect(middle + Screen.height * .222f - size, y, size, size) };
+        var left = middle - Screen.height * .222f;
+        return new[] { new Rect(left, y, size, size), new Rect(middle + Screen.height * .222f - size, y, size, size), new Rect(left, y - size * 1.15f, size, size) };
     }
 
     private void OnGUI()
@@ -197,6 +199,7 @@ public class ColorPlugin : BaseUnityPlugin
         GUI.color = Panel.Light(menu);
         Arrow.Draw(places[0], "<");
         Arrow.Draw(places[1], ">");
+        if (chosen != 0) Arrow.Draw(places[2], "x");
         GUI.color = Color.white;
     }
 

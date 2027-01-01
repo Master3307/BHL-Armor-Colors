@@ -10,7 +10,7 @@
 
 <h2>👀・What it does</h2>
 
-Two arrows beside your character in the inventory change the color of your armor. The color stays when you change your armor, and is saved with your character. This works for all armor, also from other mods, and the settings have room for one color of your own.
+Two arrows beside your character in the inventory change the color of your armor, and the **x** brings its own color back. The color stays when you change your armor, and is saved with your character. This works for all armor, also from other mods, and the settings have room for one color of your own.
 
 <h2>⚙️・Settings</h2>
 
