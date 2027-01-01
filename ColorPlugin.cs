@@ -10,7 +10,7 @@ using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
 
-/// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn, and a cross takes it off again.</summary>
+/// <summary>Two arrows beside the hero in the inventory change the colour of whatever armour is worn, and a button brings its own colour back.</summary>
 [BepInPlugin(Guid, "BHL Armor Colors", "1.1.0")]
 [BepInDependency(Library.Guid, "0.2.1")]
 public class ColorPlugin : BaseUnityPlugin
@@ -49,6 +49,8 @@ public class ColorPlugin : BaseUnityPlugin
     private static readonly Dictionary<Texture, Cloth> Cloths = new Dictionary<Texture, Cloth>();
     private static readonly Dictionary<Texture, Texture> Original = new Dictionary<Texture, Texture>();
 
+    // From a click on an arrow until the next click elsewhere. That long, the parchment shows the name of the colour.
+    private static bool picking;
     private UnityEngine.Object menu;
     private float nextLook;
 
@@ -152,8 +154,9 @@ public class ColorPlugin : BaseUnityPlugin
         var mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
         var places = Places(brain);
         var step = places[0].Contains(mouse) ? All.Length - 1 : places[1].Contains(mouse) ? 1
-            : chosen != 0 && places[2].Contains(mouse) ? All.Length - chosen : 0;
-        if (step == 0) return true;
+            : Dyed && places[2].Contains(mouse) ? All.Length - chosen : 0;
+        picking = step != 0;
+        if (!picking) return true;
 
         chosen = (chosen + step) % All.Length;
         Repaint();
@@ -164,6 +167,8 @@ public class ColorPlugin : BaseUnityPlugin
         return false;
     }
 
+    private static bool Dyed { get { return picking && chosen != 0; } }
+
     private static bool Shown(Traverse brain)
     {
         var camera = brain.Field("equipMenuCamera").GetValue<Camera>();
@@ -171,15 +176,14 @@ public class ColorPlugin : BaseUnityPlugin
             && brain.Field("activeMerchant").GetValue<int>() == -1 && brain.Field("controlMode").GetValue().ToString() == "Equip";
     }
 
-    // Left and right of the hero's legs, and above the left one the way back to the armour's own colour. In pixels from the top left.
+    // Left and right of the hero's legs, and the button on the parchment. In pixels from the top left.
     private static Rect[] Places(Traverse brain)
     {
         var box = GameObject.Find("PlayerPreviewHitbox").GetComponent<Collider>().bounds;
         var camera = brain.Field("equipMenuCamera").GetValue<Camera>();
         Vector3 from = camera.WorldToScreenPoint(box.min), to = camera.WorldToScreenPoint(box.max);
         float size = Screen.height * .062f, middle = (from.x + to.x) / 2, y = Screen.height * .455f;
-        var left = middle - Screen.height * .222f;
-        return new[] { new Rect(left, y, size, size), new Rect(middle + Screen.height * .222f - size, y, size, size), new Rect(left, y - size * 1.15f, size, size) };
+        return new[] { new Rect(middle - Screen.height * .222f, y, size, size), new Rect(middle + Screen.height * .222f - size, y, size, size), new Rect(middle + Screen.height * .41f, Screen.height * .85f, Screen.height * .3f, Screen.height * .083f) };
     }
 
     private void OnGUI()
@@ -194,23 +198,27 @@ public class ColorPlugin : BaseUnityPlugin
             if (!menu) return;
         }
         var brain = Traverse.Create(menu);
-        if (!Shown(brain)) return;
+        if (!Shown(brain))
+        {
+            picking = false;
+            return;
+        }
         var places = Places(brain);
         GUI.color = Panel.Light(menu);
         Arrow.Draw(places[0], "<");
         Arrow.Draw(places[1], ">");
-        if (chosen != 0) Arrow.Draw(places[2], "x");
+        if (Dyed) Arrow.Draw(places[2], "Original color", .42f);
         GUI.color = Color.white;
     }
 
     /// <summary>Borrows the drawing of the windows.</summary>
     private abstract class Arrow : Panel
     {
-        public static void Draw(Rect place, string text)
+        public static void Draw(Rect place, string text, float size = .75f)
         {
             Prepare();
             Slot(place, null);
-            Write(place, text, place.height * .75f, Color.white, TextAnchor.MiddleCenter);
+            Write(place, text, place.height * size, Color.white, TextAnchor.MiddleCenter);
         }
     }
 }
